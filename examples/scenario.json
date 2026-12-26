@@ -1,0 +1,18 @@
+{
+  "minutes": 30,
+  "budget_kwh": 1,
+  "samples": [
+    {
+      "device": "heater",
+      "watts": 1000
+    },
+    {
+      "device": "heater",
+      "watts": 1000
+    },
+    {
+      "device": "lamp",
+      "watts": 100
+    }
+  ]
+}
