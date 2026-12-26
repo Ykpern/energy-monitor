@@ -8,20 +8,26 @@ Converting device power measurements into energy provides a simple way to inspec
 
 The core converts each reading to kWh and aggregates by device. The demand module calculates peak and mean sampled power, sorts devices by energy consumption and reports positive budget excess with a reduction-priority list.
 
-```mermaid
-flowchart TD
-    A["Device power sample intervals"]
-    B["Integrate watt readings into kWh"]
-    C["Rank energy and peak demand"]
-    D["Consumption budget report"]
-    A --> B
-    A --> C
-    B --> D
-    C --> D
-    D --> E["CLI or local HTTP response"]
-```
+### Sampled consumption and budget comparison
 
-The two branches use the same input. `demand_scheduler.py` contributes its own findings to the report assembled by `energy_report.py`, so the results can be inspected side by side.
+Energy integration groups watt readings by device, derives kWh and compares aggregate consumption with the configured demonstration allowance.
+
+```mermaid
+flowchart LR
+    A["Device watts and sample minutes"] --> B{"Positive interval and nonnegative watt values?"}
+    B -->|No| X["Reject invalid measurement"]
+    B -->|Yes| C["Group readings by device"]
+    C --> D["Sum watts times minutes / 60000"]
+    C --> E["Calculate peak and mean watts"]
+    D --> F["Total device energy"]
+    E --> F
+    F --> G["Sum across devices"]
+    G --> H{"Total exceeds budget?"}
+    H -->|Yes| I["Calculate positive excess and rank devices"]
+    H -->|No| J["Zero excess and empty priority list"]
+    I --> K["Consumption report"]
+    J --> K
+```
 
 ## Getting started
 
