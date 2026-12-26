@@ -1,126 +1,171 @@
 # Energy Consumption Monitor
 
-Integrate sampled power readings to estimate kWh and compare total and per-device energy usage. Assumes constant sampling intervals and uses synthetic power data.
+[![Tests](https://github.com/Ykpern/energy-monitor/actions/workflows/tests.yml/badge.svg)](https://github.com/Ykpern/energy-monitor/actions/workflows/tests.yml)
 
-## Run
+Converting device power measurements into energy provides a simple way to inspect consumption and a configured allowance. The model treats watts and sampling time as explicit units.
 
-```sh
-python metering_model.py sample.csv --minutes 15
+## How it works
+
+The core converts each reading to kWh and aggregates by device. The demand module calculates peak and mean sampled power, sorts devices by energy consumption and reports positive budget excess with a reduction-priority list.
+
+```mermaid
+flowchart TD
+    A["Device power sample intervals"]
+    B["Integrate watt readings into kWh"]
+    C["Rank energy and peak demand"]
+    D["Consumption budget report"]
+    A --> B
+    A --> C
+    B --> D
+    C --> D
+    D --> E["CLI or local HTTP response"]
 ```
 
-## Test
+The two branches use the same input. `demand_scheduler.py` contributes its own findings to the report assembled by `energy_report.py`, so the results can be inspected side by side.
+
+## Getting started
+
+**Requirements:** Python 3.12 (CI version). The repository has no third-party package installation step.
 
 ```sh
-python test_metering_model.py
+git clone https://github.com/Ykpern/energy-monitor.git
+cd energy-monitor
 ```
 
-This educational prototype uses Python 3.10+ and the standard library.
-
-## Design and implementation
-
-**Domain:** Energy measurement
-
-Convert watts and sampling intervals to kWh, accumulate by device, and round results at report time.
-
-## Data contract and behavior
-
-CSV includes device and watts; --minutes defines the fixed duration of each sample.
-
-## Repository structure
-
-| File | Responsibility |
-|---|---|
-| metering_model.py | Core implementation and application entry point |
-| README.md | Usage and project documentation |
-| test_metering_model.py | Automated functional checks |
-| .github/workflows/tests.yml | GitHub Actions workflow |
-
-## Test coverage
-
-Known device totals and empty dataset.
-
-The test suite runs locally without third-party dependencies or production credentials. Continuous integration executes the same project-level test command.
-
-## Engineering trade-offs and next steps
-
-This repository is a self-contained implementation prototype. For a larger or production deployment: Add variable timestamps, metering device adapters and validation of missing samples.
-
-## Advanced workflow
-
-Compute per-device energy consumption and peak power from a batch of timestamped samples, compare actual usage with a budget, and identify the largest consumers.
-
-The advanced workflow loads a structured scenario, executes the domain-specific pipeline, and returns a reproducible JSON report. It can be run independently of the original demonstration.
+Run the complete example without starting a server:
 
 ```sh
 python report_cli.py --input examples/scenario.json --output report.json
-python test_energy_report.py
 ```
 
-### Extended structure
-
-| File | Responsibility |
-|---|---|
-| `energy_report.py` | Domain-specific workflow and report logic |
-| `report_cli.py` | JSON scenario validation, CLI and atomic report writing |
-| `examples/scenario.json` | Reproducible input fixture |
-| `test_energy_report.py` | Functional behavior, direct execution, CLI integration and malformed input tests |
-
-The scenario data is illustrative and can be changed locally. The original and extended test suites run independently in continuous integration.
-
-## Interactive development workbench
-
-Launch the local HTTP service to edit the scenario and view live execution results in a web interface.
-
-    python server.py --port 8000
-
-Open http://127.0.0.1:8000. The interface loads the sample scenario, validates JSON and invokes the domain-specific workflow through the local API. Results can be exported as JSON. The service binds to loopback and is intended for local development.
-
-### Local API
-
-| Method | Endpoint | Response |
-|---|---|---|
-| GET | /api/info | Project metadata |
-| GET | /api/scenario | Example input |
-| POST | /api/run | Workflow execution report |
-
-Integration verification: python test_server.py. The test starts an isolated local HTTP server, loads the frontend and scenario, submits a real workflow request, and checks invalid request handling.
-
-## Modular architecture and engineering analysis
-
-**Per-device peak load and budget reduction prioritization.** The domain-specific `demand_scheduler.py` module operates on the scenario data independently of the original implementation. Its result is included under `engineering_analysis` in every CLI and HTTP report. The analysis is local and uses the synthetic demonstration inputs in `examples/scenario.json`.
-
-| Module | Responsibility |
-|---|---|
-| `metering_model.py` | Core domain algorithms and models |
-| `energy_report.py` | Scenario orchestration and combined report |
-| `demand_scheduler.py` | Per-device peak load and budget reduction prioritization |
-| `report_cli.py` | Offline command-line execution |
-| `server.py` | Local HTTP API and web workbench |
-| `client.py` | HTTP client with structured errors and report output |
-| `test_metering_model.py`, `test_energy_report.py` | Core and scenario checks |
-| `test_demand_scheduler.py` | New analysis, report integration and input immutability |
-| `test_server.py`, `test_client.py` | Real local HTTP integration tests |
-
-Run the complete scenario offline:
+For the interactive workbench, start the local service:
 
 ```sh
-python report_cli.py --input examples/scenario.json
+python server.py --port 8000
 ```
 
-Alternatively, start `python server.py --port 8000` in one terminal and run the client in another:
+Visit <http://127.0.0.1:8000>. The page loads a sample scenario, lets you edit its JSON, sends it to the local workflow and displays the returned report. Use the export feature to save a JSON result.
+
+## Input and sample results
+
+`minutes` is the per-reading duration, `samples` lists device names and watts and `budget_kwh` is a demonstration energy target.
+
+| Field | Shape in the fixture |
+| --- | --- |
+| `minutes` | integer |
+| `budget_kwh` | integer |
+| `samples` | array (3 items; object) |
+
+The shipped input in `examples/scenario.json` is reproduced below.
+
+```json
+{
+  "minutes": 30,
+  "budget_kwh": 1,
+  "samples": [
+    {
+      "device": "heater",
+      "watts": 1000
+    },
+    {
+      "device": "heater",
+      "watts": 1000
+    },
+    {
+      "device": "lamp",
+      "watts": 100
+    }
+  ]
+}
+```
+
+### What to look for in the report
+
+The values below come from an actual local run of the shipped fixture. Arrays and long objects are summarized where necessary; the full command output contains every field. Timings, random IDs or platform-dependent measurements can vary.
+
+| Result field | Meaning | Sample result |
+| --- | --- | --- |
+| `budget_exceeded` | Whether core consumption exceeds the target | `true` |
+| `engineering_analysis.total_kwh` | Total estimated consumption | `1.05` |
+| `engineering_analysis.reduction_priority` | Devices ordered by energy when over target | `["heater", "lamp"]` |
+
+The `engineering_analysis` section comes from `demand_scheduler.py`. It uses the assumptions described in the implementation notes above.
+
+### Experiment
+
+Double a sample duration or add another device reading and check which consumption estimates and rankings change.
+
+## Repository map
+
+| File or directory | Responsibility |
+| --- | --- |
+| [`metering_model.py`](metering_model.py) | Integrate watt readings into kWh. |
+| [`energy_report.py`](energy_report.py) | Parse the current scenario and assemble the primary and independent reports. |
+| [`demand_scheduler.py`](demand_scheduler.py) | Rank energy and peak demand. |
+| [`examples/scenario.json`](examples/scenario.json) | Reproducible input used by the report and tests. |
+| `report_cli.py` | Offline JSON entry point, validation and optional atomic report output. |
+| `server.py` | Loopback HTTP API and static workbench assets. |
+| `client.py` | Local HTTP client with JSON responses and structured errors. |
+| `batch_runner.py` / `examples/batch.json` | Bounded concurrent execution and its runnable input. |
+| `dashboard/` | HTML, CSS and JavaScript for the scenario editor and report view. |
+| `test_*` | Standalone core tests plus scenario, analysis and integration verification. |
+| `.github/workflows/tests.yml` | CI commands for the repository. |
+
+## Local API and batch execution
+
+The service listens on loopback; it is for development rather than public deployment. While the server is running, the Python client can execute the same scenario through HTTP:
 
 ```sh
 python client.py --port 8000 --input examples/scenario.json --output report.json
 ```
 
-Run all tests with `python -m unittest discover` and the individual scripts listed in CI (the original assertion-based checks also run as standalone scripts).
+| Method | Endpoint | Behavior |
+| --- | --- | --- |
+| `GET` | `/api/info` | Project title and request-size metadata. |
+| `GET` | `/api/scenario` | Complete sample scenario. |
+| `POST` | `/api/run` | Accept one JSON scenario and return its report. |
+| `POST` | `/api/batch` | Accept `{ "items": [...], "workers": 2 }` and return ordered per-scenario results. |
 
-## Concurrent scenario batches
+Example of an equivalent request in PowerShell (with the server running):
 
-`batch_runner.py` executes a bounded batch of up to 16 scenarios with up to four workers. Results retain input order, each successful scenario has a canonical SHA-256 input fingerprint, and an invalid entry does not abort unrelated entries. Example:
+```powershell
+curl.exe -s -H "Content-Type: application/json" --data-binary "@examples/scenario.json" http://127.0.0.1:8000/api/run
+```
+
+Run several scenarios locally without HTTP:
 
 ```sh
 python batch_runner.py examples/batch.json --workers 2
 ```
 
-The local HTTP API also accepts `POST /api/batch` with `{"items": [...], "workers": 2}`. Each item has an `id` and a `scenario` object. The client exposes `ScenarioClient.batch(items, workers)`; `test_batch_runner.py` verifies both local execution and live HTTP transport. Inputs and reports are not persisted unless an output is explicitly requested.
+Each batch entry includes a unique ID and a scenario object. The batch runner accepts up to sixteen scenarios and four workers, preserves input order, isolates invalid entries and includes a SHA-256 fingerprint of each successful input. No report is written unless an output path is explicitly requested.
+
+## Tests
+
+Core checks: Known device totals and empty dataset.
+
+The scenario and `demand_scheduler.py` tests check sample-specific behavior, the merged report and preservation of the input. Server and client tests make real loopback HTTP requests; the batch tests cover bounded execution, order and failure isolation.
+
+A regression check from [`test_demand_scheduler.py`](test_demand_scheduler.py) pins the following sample expectations (excerpt):
+
+```python
+self.assertEqual(report['budget_excess_kwh'], 0.05)
+self.assertEqual(report['reduction_priority'][0], 'heater')
+```
+
+Run the same standalone test scripts configured in GitHub Actions:
+
+```sh
+python test_metering_model.py
+python test_energy_report.py
+python test_server.py
+python test_demand_scheduler.py
+python test_client.py
+python test_batch_runner.py
+```
+
+## Scope and trade-offs
+
+No electricity billing, real meter calibration or actual demand control is implemented.
+
+A natural next step would be to add variable timestamps, metering device adapters and validation of missing samples.
